@@ -1,0 +1,280 @@
+import React, { useState, useMemo } from 'react';
+import { Truck, ChefHat, ShoppingCart, MapPin, Plus, Trash2, Printer, Loader } from 'lucide-react';
+import emailjs from '@emailjs/browser';
+
+// --- CONFIGURATION ---
+// 1. Go to emailjs.com, sign up (Free).
+// 2. Add "Gmail Service" (Service ID).
+// 3. Create an "Email Template" (Template ID).
+// 4. Get your "Public Key" from Account > General.
+const EMAIL_CONFIG = {
+  SERVICE_ID: "YOUR_SERVICE_ID",   // Replace with ID from EmailJS
+  TEMPLATE_ID: "YOUR_TEMPLATE_ID", // Replace with ID from EmailJS
+  PUBLIC_KEY: "YOUR_PUBLIC_KEY"    // Replace with Key from EmailJS
+};
+
+const EMAILS = ["fishofish.canada@gmail.com", "velansupermarket6@gmail.com"];
+
+// Mock Database from Flyers
+const PRODUCTS = [
+  { id: 1, name: 'King Fish (Vanjaram)', category: 'Seafood', price: 14.99, unit: 'lb' },
+  { id: 2, name: 'Sea Bass', category: 'Seafood', price: 12.99, unit: 'lb' },
+  { id: 3, name: 'Trevally (Paarai)', category: 'Seafood', price: 11.99, unit: 'lb' },
+  { id: 4, name: 'Sardines (Mathi)', category: 'Seafood', price: 6.99, unit: 'lb' },
+  { id: 5, name: 'Tiger Prawns', category: 'Seafood', price: 16.99, unit: 'lb' },
+  { id: 6, name: 'Blue Crab', category: 'Seafood', price: 9.99, unit: 'lb' },
+  { id: 7, name: 'Goat Meat (Mixed)', category: 'Meat', price: 13.99, unit: 'lb' },
+  { id: 8, name: 'Goat Liver/Head', category: 'Meat', price: 8.99, unit: 'lb' },
+  { id: 9, name: 'Country Chicken', category: 'Meat', price: 15.99, unit: 'bird' },
+  { id: 10, name: 'Chicken Leg Qtrs', category: 'Meat', price: 3.99, unit: 'lb' },
+];
+
+const CITIES = {
+  Brampton: { minOrder: 25, approxDist: 5 },
+  Mississauga: { minOrder: 25, approxDist: 20 },
+  Milton: { minOrder: 25, approxDist: 30 },
+  Caledon: { minOrder: 25, approxDist: 25 },
+  Vaughan: { minOrder: 25, approxDist: 25 },
+  Etobicoke: { minOrder: 25, approxDist: 20 },
+  Kitchener: { minOrder: 35, approxDist: 80 },
+  Waterloo: { minOrder: 35, approxDist: 85 },
+};
+
+const getCutOptions = (category) => {
+  if (category === 'Seafood') return ['Whole', 'Thin slices - Dry cut', 'Thick slices - Curry cut'];
+  if (category === 'Meat') return ['Regular', 'Small pieces', 'Med-Big size cuts'];
+  return ['Standard'];
+};
+
+const calculateDeliveryFee = (dist) => dist <= 50 ? 0 : dist <= 75 ? 5 : 10;
+
+// --- MAIN COMPONENT ---
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('order');
+  const [orders, setOrders] = useState([]);
+
+  // When an order is placed, add to local list AND send email
+  const handleNewOrder = async (orderData) => {
+    // 1. Add to local state (immediate visual update)
+    const newOrder = {
+      ...orderData,
+      id: `ORD-${Date.now().toString().slice(-4)}`,
+      status: 'Pending',
+      timestamp: new Date().toLocaleString(),
+      driver: 'Unassigned'
+    };
+    setOrders([...orders, newOrder]);
+
+    // 2. Send Email Notification
+    const emailParams = {
+      to_email: EMAILS.join(','),
+      order_id: newOrder.id,
+      customer_name: newOrder.customer.name,
+      customer_phone: newOrder.customer.phone,
+      customer_city: newOrder.customer.city,
+      customer_address: newOrder.customer.address,
+      order_items: newOrder.items.map(i => `${i.qty} ${i.unit} ${i.name} (${i.cut})`).join('\n'),
+      total_price: `$${newOrder.totals.grandTotal.toFixed(2)}`
+    };
+
+    try {
+      // NOTE: You must uncomment this line after setting up EmailJS keys above!
+      // await emailjs.send(EMAIL_CONFIG.SERVICE_ID, EMAIL_CONFIG.TEMPLATE_ID, emailParams, EMAIL_CONFIG.PUBLIC_KEY);
+      alert(`Order #${newOrder.id} placed! \n(Email would be sent here if keys were active)`);
+    } catch (error) {
+      console.error("Email failed:", error);
+      alert("Order saved locally, but email failed. Check console.");
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans text-gray-800">
+      <header className="bg-blue-900 text-white p-4 shadow-md no-print">
+        <div className="max-w-6xl mx-auto flex justify-between items-center">
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <span className="text-yellow-400">Fish O Fish</span> OMS
+          </h1>
+          <nav className="flex gap-4 text-sm">
+            <button onClick={() => setActiveTab('order')} className={`px-3 py-2 rounded ${activeTab === 'order' ? 'bg-blue-700' : ''}`}>Order</button>
+            <button onClick={() => setActiveTab('kitchen')} className={`px-3 py-2 rounded ${activeTab === 'kitchen' ? 'bg-blue-700' : ''}`}>Kitchen</button>
+            <button onClick={() => setActiveTab('admin')} className={`px-3 py-2 rounded ${activeTab === 'admin' ? 'bg-blue-700' : ''}`}>Admin</button>
+          </nav>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto p-4">
+        {activeTab === 'order' && <OrderEntryForm onSubmit={handleNewOrder} />}
+        {activeTab === 'kitchen' && <KitchenDisplay orders={orders} />}
+        {activeTab === 'admin' && <AdminDashboard orders={orders} />}
+      </main>
+    </div>
+  );
+}
+
+// --- SUB-COMPONENTS ---
+
+function OrderEntryForm({ onSubmit }) {
+  const [customer, setCustomer] = useState({ name: '', phone: '', address: '', city: 'Brampton' });
+  const [cart, setCart] = useState([]);
+  const [currentItem, setCurrentItem] = useState(PRODUCTS[0].id);
+  const [quantity, setQuantity] = useState(1);
+  const [cutPreference, setCutPreference] = useState(getCutOptions(PRODUCTS[0].category)[0]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const selectedProduct = PRODUCTS.find(p => p.id === parseInt(currentItem));
+
+  // Auto-update cut options when product changes
+  React.useEffect(() => {
+    if (selectedProduct) {
+      setCutPreference(getCutOptions(selectedProduct.category)[0]);
+    }
+  }, [selectedProduct, currentItem]);
+
+  const addToCart = () => {
+    const item = {
+      productId: selectedProduct.id,
+      name: selectedProduct.name,
+      category: selectedProduct.category,
+      price: selectedProduct.price,
+      qty: quantity,
+      unit: selectedProduct.unit,
+      cut: cutPreference,
+      total: selectedProduct.price * quantity
+    };
+    setCart([...cart, item]);
+  };
+
+  const cityConfig = CITIES[customer.city];
+  const cartTotal = cart.reduce((sum, item) => sum + item.total, 0);
+  const deliveryFee = calculateDeliveryFee(cityConfig.approxDist);
+  const minOrderMet = cartTotal >= cityConfig.minOrder;
+
+  const handleSubmit = async () => {
+    if (!minOrderMet) return alert(`Minimum order for ${customer.city} is $${cityConfig.minOrder}`);
+    setIsSubmitting(true);
+    await onSubmit({ customer, items: cart, totals: { subtotal: cartTotal, delivery: deliveryFee, grandTotal: cartTotal + deliveryFee } });
+    setIsSubmitting(false);
+    setCart([]);
+    setCustomer({ name: '', phone: '', address: '', city: 'Brampton' });
+  };
+
+  return (
+    <div className="grid md:grid-cols-2 gap-6">
+      <div className="bg-white p-6 rounded shadow-sm">
+        <h2 className="text-lg font-bold mb-4">1. Customer Info</h2>
+        <div className="grid gap-3 mb-6">
+          <input className="p-2 border rounded" placeholder="Name" value={customer.name} onChange={e => setCustomer({...customer, name: e.target.value})} />
+          <input className="p-2 border rounded" placeholder="Phone" value={customer.phone} onChange={e => setCustomer({...customer, phone: e.target.value})} />
+          <input className="p-2 border rounded" placeholder="Address" value={customer.address} onChange={e => setCustomer({...customer, address: e.target.value})} />
+          <select className="p-2 border rounded" value={customer.city} onChange={e => setCustomer({...customer, city: e.target.value})}>
+            {Object.keys(CITIES).map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+
+        <h2 className="text-lg font-bold mb-4">2. Add Items</h2>
+        <div className="grid gap-3">
+          <select className="p-2 border rounded" value={currentItem} onChange={e => setCurrentItem(e.target.value)}>
+            {PRODUCTS.map(p => <option key={p.id} value={p.id}>{p.name} - ${p.price}/{p.unit}</option>)}
+          </select>
+          <div className="flex gap-2">
+            <input type="number" className="p-2 border rounded w-1/3" value={quantity} onChange={e => setQuantity(Number(e.target.value))} min="0.5" step="0.5" />
+            <select className="p-2 border rounded w-2/3" value={cutPreference} onChange={e => setCutPreference(e.target.value)}>
+              {getCutOptions(selectedProduct.category).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+            </select>
+          </div>
+          <button onClick={addToCart} className="bg-green-600 text-white p-2 rounded flex items-center justify-center gap-2 mt-2">
+            <Plus size={16}/> Add to List
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded shadow-sm flex flex-col">
+        <h2 className="text-lg font-bold mb-4">Order Summary</h2>
+        <div className="flex-1 overflow-y-auto mb-4 border-b">
+          {cart.map((item, idx) => (
+            <div key={idx} className="flex justify-between items-center py-2 border-b last:border-0 text-sm">
+              <div>
+                <span className="font-bold">{item.name}</span> <span className="text-gray-500">({item.cut})</span>
+                <div className="text-xs">{item.qty} {item.unit} x ${item.price}</div>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-bold">${item.total.toFixed(2)}</span>
+                <button onClick={() => setCart(cart.filter((_, i) => i !== idx))} className="text-red-500"><Trash2 size={14}/></button>
+              </div>
+            </div>
+          ))}
+        </div>
+        
+        <div className="space-y-2 text-sm">
+          <div className="flex justify-between"><span>Subtotal</span><span>${cartTotal.toFixed(2)}</span></div>
+          <div className="flex justify-between text-blue-600"><span>Delivery ({customer.city})</span><span>${deliveryFee.toFixed(2)}</span></div>
+          <div className="flex justify-between font-bold text-xl pt-2 border-t"><span>Total</span><span>${(cartTotal + deliveryFee).toFixed(2)}</span></div>
+        </div>
+
+        <button 
+          onClick={handleSubmit} 
+          disabled={!minOrderMet || cart.length === 0 || isSubmitting}
+          className={`w-full py-3 mt-4 rounded font-bold text-white flex justify-center items-center gap-2
+            ${(!minOrderMet || cart.length === 0) ? 'bg-gray-400' : 'bg-blue-900 hover:bg-blue-800'}`}
+        >
+          {isSubmitting ? <Loader className="animate-spin" /> : "Submit Order"}
+        </button>
+        {!minOrderMet && <p className="text-red-500 text-xs text-center mt-2">Min order: ${cityConfig.minOrder}</p>}
+      </div>
+    </div>
+  );
+}
+
+function KitchenDisplay({ orders }) {
+  return (
+    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {orders.length === 0 ? <p className="col-span-3 text-center py-10 text-gray-400">No active orders</p> : 
+      orders.map(o => (
+        <div key={o.id} className="bg-white border p-4 rounded shadow-sm border-l-4 border-yellow-400">
+          <div className="flex justify-between font-bold mb-2"><span>#{o.id}</span> <span>{o.customer.name}</span></div>
+          {o.items.map((i, idx) => (
+            <div key={idx} className="flex items-center gap-2 text-sm py-1 border-b border-dashed last:border-0">
+              <input type="checkbox" className="w-4 h-4"/> 
+              <div><span className="font-bold">{i.name}</span> <span className="text-blue-600">({i.cut})</span> - {i.qty}{i.unit}</div>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AdminDashboard({ orders }) {
+  const [filter, setFilter] = useState('All');
+  const filtered = filter === 'All' ? orders : orders.filter(o => o.customer.city === filter);
+  
+  return (
+    <div className="bg-white p-6 rounded shadow-sm">
+      <div className="flex justify-between mb-4 no-print">
+        <h2 className="font-bold text-xl">Logistics Master List</h2>
+        <div className="flex gap-2">
+          <select className="border rounded p-2" onChange={e => setFilter(e.target.value)}>
+            <option value="All">All Cities</option>
+            {Object.keys(CITIES).map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <button onClick={() => window.print()} className="bg-gray-800 text-white px-3 py-2 rounded flex gap-2"><Printer size={18}/> Print</button>
+        </div>
+      </div>
+      <table className="w-full text-sm text-left">
+        <thead className="bg-gray-100"><tr><th className="p-2">ID</th><th className="p-2">City</th><th className="p-2">Customer</th><th className="p-2">Items</th><th className="p-2">Total</th></tr></thead>
+        <tbody>
+          {filtered.map(o => (
+            <tr key={o.id} className="border-b">
+              <td className="p-2">{o.id}</td>
+              <td className="p-2 font-bold text-blue-800">{o.customer.city}</td>
+              <td className="p-2">{o.customer.name}<br/><span className="text-gray-500 text-xs">{o.customer.address}</span></td>
+              <td className="p-2">{o.items.map((i,x) => <div key={x}>{i.qty} {i.name} ({i.cut})</div>)}</td>
+              <td className="p-2 font-bold">${o.totals.grandTotal.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
